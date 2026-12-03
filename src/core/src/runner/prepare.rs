@@ -562,7 +562,8 @@ fn check_call(
 					for param in params.iter().skip(2) {
 						// *args, **kwargs and defaulted parameters are filled only when named.
 						let filled = param.is_variadic()
-							|| param.default || reserved(&param.name).is_some()
+							|| param.default
+							|| reserved(&param.name).is_some()
 							|| scope.contains(&param.name);
 						if !filled {
 							problems.push(format!(
