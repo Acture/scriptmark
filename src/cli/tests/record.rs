@@ -175,7 +175,14 @@ fn string_subclass_results_keep_their_real_text_in_default_sandbox() {
 	);
 	succeeded(scriptmark(
 		dir,
-		&["run", "submissions", "-t", "tests", "-o", "out/results.json"],
+		&[
+			"run",
+			"submissions",
+			"-t",
+			"tests",
+			"-o",
+			"out/results.json",
+		],
 	));
 	let record = record(dir);
 	assert_eq!(record.evidence.bundle.isolation, Some(Isolation::Sandboxed));
