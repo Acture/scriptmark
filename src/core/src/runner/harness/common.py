@@ -574,10 +574,11 @@ def _write_string(out, text):
 	frame's `utf-8` with `replace` did."""
 	out.write(b'"')
 	step = 8192
-	for start in range(0, len(text), step):
+	for start in range(0, str.__len__(text), step):
 		# CPython's JSON encoder does the escaping in C; even sixfold escaping stays
 		# below CHUNK, and a large string is never copied whole.
-		escaped = json.encoder.encode_basestring(text[start : start + step])
+		# Read the actual str content, bypassing a subclass's length/slice overrides.
+		escaped = json.encoder.encode_basestring(str.__getitem__(text, slice(start, start + step)))
 		out.write(escaped[1:-1].encode("utf-8", "replace"))
 	out.write(b'"')
 

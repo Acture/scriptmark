@@ -67,6 +67,43 @@ class StreamingTests(unittest.TestCase):
             with mock.patch.dict(globals(), VALUE_LIMIT=size - 1):
                 self.assertEqual(wire(value), {"$too_large": f"more than {size - 1} bytes of JSON"})
 
+    def test_string_subclasses_keep_their_real_text_and_dictionary_keys(self):
+        class ZeroLength(str):
+            def __len__(self):
+                return 0
+
+        class ChangedSlice(str):
+            def __getitem__(self, key):
+                return "forged"
+
+        class ChangedText(str):
+            def __str__(self):
+                return "forged"
+
+        class RaisingText(str):
+            def __len__(self):
+                raise AssertionError("called overridden length")
+
+            def __getitem__(self, key):
+                raise AssertionError("called overridden slice")
+
+            def __str__(self):
+                raise AssertionError("called overridden str")
+
+        for plain in ("correct", "x" * 8191 + '\\"\n\x00中😀\ud800' + "y" * 8192):
+            for kind in (str, ZeroLength, ChangedSlice, ChangedText, RaisingText):
+                for encoder in (wire, transfer):
+                    for as_key in (False, True):
+                        with self.subTest(length=len(plain), kind=kind.__name__, encoder=encoder.__name__, as_key=as_key):
+                            value = {kind(plain): 1} if as_key else kind(plain)
+                            expected = {plain: 1} if as_key else plain
+                            encoded = json.dumps(expected, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace")
+                            actual = self.body(encoder(value))
+                            if encoder is transfer and as_key:
+                                self.assertEqual(decode(json.loads(actual)), json.loads(encoded))
+                            else:
+                                self.assertEqual(actual, encoded)
+
     def test_oversized_values_stop_before_visiting_the_tail(self):
         class Tail(list):
             def __iter__(self):
@@ -138,4 +175,3 @@ class StreamingTests(unittest.TestCase):
 
 
 unittest.main(argv=["streaming"], verbosity=2)
-

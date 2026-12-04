@@ -158,6 +158,33 @@ fn all_or_nothing(dir: &Path) {
 }
 
 #[test]
+fn string_subclass_results_keep_their_real_text_in_default_sandbox() {
+	use scriptmark_core::models::TestStatus;
+
+	let temp = tempfile::tempdir().unwrap();
+	let dir = temp.path();
+	write(
+		dir,
+		"tests/value.toml",
+		"[meta]\nname='value'\nfile='work.py'\nfunction='value'\nlanguage='python'\n[[cases]]\nname='string'\nexpect='correct'\n",
+	);
+	write(
+		dir,
+		"submissions/001_work.py",
+		"class Text(str):\n    def __len__(self): return 0\n    def __getitem__(self, key): raise AssertionError('slice override')\n    def __str__(self): raise AssertionError('str override')\ndef value():\n    return Text('correct')\n",
+	);
+	succeeded(scriptmark(
+		dir,
+		&["run", "submissions", "-t", "tests", "-o", "out/results.json"],
+	));
+	let record = record(dir);
+	assert_eq!(record.evidence.bundle.isolation, Some(Isolation::Sandboxed));
+	let case = &record.evidence.students[0].test_results[0].cases[0];
+	assert_eq!(case.actual.as_deref(), Some("\"correct\""));
+	assert_eq!(case.status, TestStatus::Passed);
+}
+
+#[test]
 fn grade_writes_a_record_whose_first_revision_every_consumer_reads() {
 	let temp = bench();
 	let dir = temp.path();
