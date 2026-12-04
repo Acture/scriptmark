@@ -1085,6 +1085,26 @@ mod tests {
 	}
 
 	#[test]
+	fn a_pre_resolved_format1_fixture_keeps_its_bytes_and_digest_when_rescored() {
+		// Captured with the pre-resolved record writer at aa6270b6, not generated
+		// through the reader under test. See tests/fixtures/record-format1.md.
+		let old = include_str!("../tests/fixtures/record-format1-before-resolved.json");
+		let mut read = Record::from_json(old).unwrap();
+		let original = "7b094043a14e2f031080a0becac0e0bf7b0c6fa23e4bd2520956d6f88df2ee09";
+		assert_eq!(read.format, 1);
+		assert_eq!(read.digest, original);
+		assert!(read.evidence.inputs.resolved.is_none());
+		assert_eq!(read.to_json(), old);
+		let (mut items, policy) = policy(10);
+		items[0].id = "double".into();
+		read.score(&items, &policy).unwrap();
+		let rescored = Record::from_json(&read.to_json()).unwrap();
+		assert_eq!(rescored.digest, original);
+		assert_eq!(rescored.revisions[0].evidence, original);
+		assert!(!rescored.to_json().contains("\"resolved\""));
+	}
+
+	#[test]
 	fn students_are_kept_in_id_order_and_never_twice() {
 		assert_eq!(
 			record()

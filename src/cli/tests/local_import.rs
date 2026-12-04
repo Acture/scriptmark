@@ -141,6 +141,81 @@ fn options() -> Options {
 }
 
 #[test]
+fn resolved_roster_keeps_automatic_layout_and_cli_path_precedence() {
+	use calamine::{Data, Reader};
+	use scriptmark_core::record::{RosterSource, Source};
+
+	let dir = setup();
+	let root = dir.path().canonicalize().unwrap();
+	let mut book = Workbook::new();
+	let sheet = book.add_worksheet();
+	sheet.set_name("Class").unwrap();
+	sheet.write_string(0, 0, "name").unwrap();
+	sheet.write_string(0, 1, "student_id").unwrap();
+	sheet.write_string(1, 0, "Alice").unwrap();
+	sheet.write_string(1, 1, "001").unwrap();
+	book.save(root.join("automatic.xlsx")).unwrap();
+	write(
+		dir.path(),
+		"config/assignment.toml",
+		"[assignment]\nname = 'override'\n[input]\nsubmissions = ['missing-submissions']\n[input.roster]\npath = 'missing-roster.xlsx'\n",
+	);
+	success(
+		dir.path(),
+		&[
+			"grade",
+			"submissions",
+			"-t",
+			"tests",
+			"--assignment",
+			"config/assignment.toml",
+			"--roster",
+			"automatic.xlsx",
+			"-o",
+			"out/auto.json",
+		],
+	);
+	let record = Record::load(&root.join("out/auto.json")).unwrap();
+	assert_eq!(
+		record.evidence.inputs.source,
+		Source::Local {
+			dirs: vec![root.join("submissions")],
+			roster: Some(root.join("automatic.xlsx")),
+		}
+	);
+	let resolved = record.evidence.inputs.resolved.as_ref().unwrap();
+	assert_eq!(resolved.submissions, [root.join("submissions")]);
+	assert_eq!(
+		resolved.roster,
+		Some(RosterSource::Table {
+			path: root.join("automatic.xlsx"),
+			sheet: Some("Class".into()),
+			header_row: Some(1),
+		})
+	);
+	success(
+		dir.path(),
+		&["export", "out/auto.json", "-o", "out/auto.xlsx"],
+	);
+	let mut book: calamine::Xlsx<_> = calamine::open_workbook(root.join("out/auto.xlsx")).unwrap();
+	let info = book.worksheet_range("record").unwrap();
+	assert!(
+		info.rows()
+			.any(|row| row[0] == Data::String("roster".into())
+				&& row[1]
+					== Data::String(format!(
+						"{} (sheet 'Class', header row 1)",
+						root.join("automatic.xlsx").display()
+					)))
+	);
+	let digest = record.digest.clone();
+	success(dir.path(), &["rescore", "out/auto.json"]);
+	let rescored = Record::load(&root.join("out/auto.json")).unwrap();
+	assert_eq!(rescored.digest, digest);
+	assert_eq!(rescored.evidence.inputs, record.evidence.inputs);
+}
+
+#[test]
 fn the_record_and_its_export_say_where_a_configured_input_came_from() {
 	use calamine::Reader;
 	use scriptmark_core::record::{RosterSource, Source};

@@ -888,10 +888,17 @@ fn prepare_batch(
 					.roster_table_path(declared.path.as_deref(), roster.as_deref())?
 					.map(|path| {
 						let layout = declared.input.roster.clone().unwrap_or_default();
+						// A workbook with one sheet selects it without a configured name.
+						// Keep the reader's actual selection, not just the optional override.
+						let sheet = resolved.roster.as_ref().and_then(|roster| {
+							roster.entries.iter().find_map(|entry| {
+								entry.location.as_ref().and_then(|at| at.sheet.clone())
+							})
+						});
 						record::RosterSource::Table {
 							path,
-							sheet: layout.sheet,
-							header_row: layout.header_row,
+							sheet,
+							header_row: Some(layout.header_row.unwrap_or(1)),
 						}
 					})
 			};

@@ -499,6 +499,7 @@ pub fn about(record: &Record, n: u32) -> Result<Table> {
 					);
 					Cell::text(format!("[[input.students]] in {at}"))
 				}
+				None if resolved.is_some() => Cell::Empty,
 				None => Cell::maybe(roster.as_ref().map(|p| p.display().to_string())),
 			};
 			rows.push(("roster".into(), roster));
@@ -943,5 +944,13 @@ mod tests {
 			Some(Cell::text("/cli/submissions"))
 		);
 		assert_eq!(row(&table, "roster"), Some(Cell::text("/cli/roster.csv")));
+
+		// A saved resolution that used no roster is authoritative, even when older
+		// command-line provenance names a table. Only a missing resolution falls back.
+		let table = record(Some(ResolvedSource {
+			submissions: vec!["/hw/submissions".into()],
+			roster: None,
+		}));
+		assert_eq!(row(&table, "roster"), Some(Cell::Empty));
 	}
 }

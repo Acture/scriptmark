@@ -94,7 +94,8 @@ impl Config {
 					.context("invalid source location in input.students")?
 					.bytes()
 					.filter(|b| *b == b'\n')
-					.count() + 1;
+					.count()
+					+ 1;
 				let location = SourceLocation::row(config_path, row);
 				let student = entry.get_ref();
 				let id = normalize_key(&student.student_id);
