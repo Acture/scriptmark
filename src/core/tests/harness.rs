@@ -74,6 +74,24 @@ fn returned(outcome: &Outcome) -> &Value {
 	}
 }
 
+#[test]
+fn test_streaming_encoding_boundaries() {
+	let script = format!(
+		"{}\n{}",
+		include_str!("../src/runner/harness/common.py"),
+		include_str!("streaming.py")
+	);
+	let output = std::process::Command::new(PythonExecutor::new().python_cmd())
+		.args(["-c", &script])
+		.output()
+		.expect("run Python wire regressions");
+	assert!(
+		output.status.success(),
+		"{}",
+		String::from_utf8_lossy(&output.stderr)
+	);
+}
+
 #[tokio::test]
 async fn test_printing_and_stdlib_imports_do_not_break_the_protocol() {
 	let dir = tempfile::tempdir().unwrap();

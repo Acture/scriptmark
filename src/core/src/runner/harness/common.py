@@ -132,15 +132,20 @@ class _Raw:
 		self._buf = None
 
 
+class _LimitReached(Exception):
+	"""The encoding is already too large; do not visit the rest of the value."""
+
+
 class _Capture:
 	"""Where an encoder writes. `limit` counts bytes and then drops what was stored;
 	`spaces` counts the extra byte `json.dumps` puts after each separator without writing it."""
 
-	__slots__ = ("buf", "file", "files", "written", "extra", "limit", "spaces", "over")
+	__slots__ = ("buf", "file", "file_size", "files", "written", "extra", "limit", "spaces", "over")
 
 	def __init__(self, limit, spaces):
 		self.buf = bytearray()
 		self.file = None
+		self.file_size = 0
 		self.files = []
 		self.written = 0
 		self.extra = 0
@@ -152,65 +157,61 @@ class _Capture:
 		if not self.spaces:
 			return
 		self.extra += 1
-		if self.over or self.limit is None:
-			return
-		if self.written + self.extra > self.limit:
+		self._check_limit()
+
+	def _check_limit(self):
+		if self.limit is not None and self.written + self.extra > self.limit:
 			self.over = True
-			self._drop()
+			raise _LimitReached()
 
 	def write(self, data):
 		if not data:
 			return
-		n = len(data)
-		if self.over:
-			self.written += n
-			return
-		if self.limit is not None and self.written + self.extra + n > self.limit:
-			self.over = True
-			self._drop()
-			self.written += n
-			return
+		self.written += len(data)
+		self._check_limit()
 		self._store(data)
-		self.written += n
 
 	def write_raw(self, raw):
-		n = raw.size
-		if self.over:
-			self.written += n
-			return
-		if self.limit is not None and self.written + self.extra + n > self.limit:
-			self.over = True
-			self._drop()
-			self.written += n
-			return
+		self.written += raw.size
+		self._check_limit()
 		for block in raw._blocks():
 			self._store(block)
-		self.written += n
 
 	def _store(self, data):
+		# Keep buffering after the first spill too. A tell/write per JSON token turns a
+		# large list into millions of file operations, even though each token is tiny.
+		if len(self.buf) + len(data) <= CHUNK:
+			self.buf.extend(data)
+			return
 		view = memoryview(data)
 		while len(view):
-			if self.file is None and not self.files and len(self.buf) + len(view) <= CHUNK:
-				self.buf.extend(view)
-				return
+			if len(self.buf) == CHUNK:
+				self._flush()
+			n = min(CHUNK - len(self.buf), len(view))
+			self.buf.extend(view[:n])
+			view = view[n:]
+
+	def _flush(self):
+		view = memoryview(self.buf)
+		while len(view):
 			if self.file is None:
 				self.file = tempfile.TemporaryFile()
-				if self.buf:
-					self.file.write(self.buf)
-					self.buf.clear()
-			room = SPILL - self.file.tell()
-			if room <= 0:
+				self.file_size = 0
+			n = min(SPILL - self.file_size, len(view))
+			self.file.write(view[:n])
+			self.file_size += n
+			view = view[n:]
+			if self.file_size == SPILL:
 				self.file.flush()
 				self.files.append(self.file)
-				self.file = tempfile.TemporaryFile()
-				continue
-			self.file.write(view[:room])
-			view = view[room:]
+				self.file = None
+		# A fresh buffer also leaves no exported memoryview for exception cleanup.
+		self.buf = bytearray()
 
 	def _drop(self):
 		"""Throw the bytes away. Closing a spill the limit already refused can raise
 		`EFBIG` as its buffer flushes; that must not replace the size result."""
-		self.buf.clear()
+		self.buf = bytearray()
 		files = self.files
 		self.files = []
 		if self.file is not None:
@@ -231,10 +232,15 @@ class _Capture:
 			raw = _Raw(bytes(self.buf), [], self.written)
 			self.buf = bytearray()
 			return raw
-		if self.file is not None:
-			self.file.flush()
-			self.files.append(self.file)
-			self.file = None
+		try:
+			self._flush()
+			if self.file is not None:
+				self.file.flush()
+				self.files.append(self.file)
+				self.file = None
+		except BaseException:
+			self.discard()
+			raise
 		raw = _Raw(None, self.files, self.written)
 		self.files = []
 		return raw
@@ -563,42 +569,16 @@ def to_json(value, depth=0, seen=None):
 	return text_of(value)
 
 
-_ESCAPES = {
-	0x22: b'\\"',
-	0x5C: b"\\\\",
-	0x08: b"\\b",
-	0x0C: b"\\f",
-	0x0A: b"\\n",
-	0x0D: b"\\r",
-	0x09: b"\\t",
-}
-
-
 def _write_string(out, text):
-	"""A JSON string, escaped a slice at a time. Lone surrogates become U+FFFD, as the
+	"""A JSON string, escaped a slice at a time. Lone surrogates become '?', as the
 	frame's `utf-8` with `replace` did."""
 	out.write(b'"')
-	n = len(text)
-	i = 0
 	step = 8192
-	while i < n:
-		end = min(i + step, n)
-		raw = i
-		while i < end:
-			code = ord(text[i])
-			if code < 0x20 or code in _ESCAPES:
-				if i > raw:
-					out.write(text[raw:i].encode("utf-8", "replace"))
-				if code in _ESCAPES:
-					out.write(_ESCAPES[code])
-				else:
-					out.write(f"\\u{code:04x}".encode("ascii"))
-				i += 1
-				raw = i
-			else:
-				i += 1
-		if i > raw:
-			out.write(text[raw:i].encode("utf-8", "replace"))
+	for start in range(0, len(text), step):
+		# CPython's JSON encoder does the escaping in C; even sixfold escaping stays
+		# below CHUNK, and a large string is never copied whole.
+		escaped = json.encoder.encode_basestring(text[start : start + step])
+		out.write(escaped[1:-1].encode("utf-8", "replace"))
 	out.write(b'"')
 
 
@@ -738,17 +718,16 @@ def wire(value):
 	"""The value as a record carries it. One too large to report is replaced by its size:
 	the call still returned, and a function checker still judges it through the transfer
 	encoding. The size is `json.dumps` without compact separators, counted while the compact
-	bytes are written; past the limit the bytes are dropped and only the count continues."""
+	bytes are written; past the limit stop walking and report a lower bound."""
 	cap = _Capture(VALUE_LIMIT, True)
 	try:
 		_write_wire(cap, value, 0, set())
+	except _LimitReached:
+		cap.discard()
+		return {"$too_large": f"more than {VALUE_LIMIT} bytes of JSON"}
 	except BaseException:
 		cap.discard()
 		raise
-	if cap.over:
-		size = cap.written + cap.extra
-		cap.discard()
-		return {"$too_large": f"{size} bytes of JSON"}
 	return cap.finish()
 
 
@@ -1069,6 +1048,8 @@ def _capture_transfer(value, limit):
 	cap = _Capture(limit, False)
 	try:
 		_write_transfer(cap, value, 0, _Walk())
+	except _LimitReached:
+		cap.discard()
 	except BaseException:
 		cap.discard()
 		raise
@@ -1199,7 +1180,7 @@ def _tagged(kind, tree, made, resolve, depth):
 
 def transfer(value):
 	"""The transfer encoding of `value`, or a marker saying how large it would have been.
-	Past the limit the bytes already written are dropped; the walk keeps counting."""
+	Past the limit the bytes already written are dropped; `size` is a lower bound."""
 	cap = _capture_transfer(value, TRANSFER_LIMIT)
 	if cap.over:
 		size = cap.written
