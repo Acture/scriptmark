@@ -209,6 +209,12 @@ fn resolved_roster_keeps_automatic_layout_and_cli_path_precedence() {
 					)))
 	);
 	let digest = record.digest.clone();
+	let config = std::fs::read_to_string(root.join("config/assignment.toml")).unwrap();
+	write(
+		dir.path(),
+		"config/assignment.toml",
+		&(config + "\n[grading]\nscale = 20\n"),
+	);
 	success(dir.path(), &["rescore", "out/auto.json"]);
 	let rescored = Record::load(&root.join("out/auto.json")).unwrap();
 	assert_eq!(rescored.digest, digest);
