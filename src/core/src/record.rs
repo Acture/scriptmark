@@ -113,9 +113,9 @@ pub enum Source {
 	},
 }
 
-/// What a local batch's inputs resolved to: the command line as overridden by
-/// `[input]` in the assignment file, with every configured path made absolute against
-/// the assignment file's directory. Kept so the record can say what it was graded from
+/// What a local batch's inputs resolved to: assignment defaults overridden by explicit
+/// CLI paths, with every configured path made absolute against the assignment file's
+/// directory. Kept so the record can say what it was graded from
 /// even when the command line named none of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
