@@ -171,7 +171,7 @@ scriptmark grade submissions/ -t tests/ --force
 # Read the latest revision, or any other with --revision N
 scriptmark summarize output/results.json --revision 1
 scriptmark export output/results.json -o grades.csv
-# CSV prefixes text a spreadsheet would run as a formula. The workbook keeps the original
+# CSV prefixes formula-like text data cells. The workbook keeps the original
 # strings: 学号 as text, scores as numbers, and sheets for the items, the cases behind
 # each grade and the record and revision they came from.
 scriptmark export output/results.json -o grades.xlsx
@@ -404,7 +404,11 @@ See [the scoring contract](https://github.com/Acture/obsidian-vault/blob/project
 - **Parallel** -- tokio orchestrator, grades 80+ students in seconds
 - **Parametrize + oracle** -- random inputs with teacher reference implementations
 - **Per-item scoring** -- declared points and aggregation; zero and withheld kept apart in every export
-- **Grade sheets** -- one row per student as CSV or XLSX from one table, naming the assignment, revision and evidence they came from. CSV prefixes formula-like text; XLSX keeps the original
+- **Grade sheets** -- one row per student as CSV or XLSX from one table, naming the
+  assignment, revision and evidence they came from. CSV prefixes formula-like text
+  data cells; XLSX keeps the original text. Dynamic headers from teacher configuration
+  are trusted and bypass the CSV guard. Consumers must parse CSV quoting and embedded
+  newlines correctly; the guard does not guarantee safety for arbitrary consumers
 - **Canvas LMS** -- roster pull, grades push
 - **Similarity detection** -- style + structural code comparison
 - **TUI + HTML reports** -- interactive browser and standalone dashboards

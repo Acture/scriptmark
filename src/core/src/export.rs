@@ -6,10 +6,12 @@
 //! XLSX, so the two cannot disagree: identifiers and words are text, so a 学号 keeps its
 //! leading zeros, and scores are numbers rounded as the CSV prints them.
 //!
-//! CSV text that a spreadsheet would run as a formula is prefixed with `'` as it is
-//! written. The cell is unchanged, so an XLSX sheet still holds the original string. A
-//! finite numeric literal such as `-3` or `+10` is left alone. To review student output
-//! without that prefix, export `.xlsx`.
+//! CSV's formula guard prefixes suspicious text data cells with `'` as they are written.
+//! Dynamic headers from teacher configuration bypass this guard and must be trusted.
+//! Consumers must parse CSV quoting correctly, including embedded newlines; the guard
+//! does not guarantee safety for arbitrary consumers. The cell is unchanged, so an XLSX
+//! sheet still holds the original string. A finite numeric literal such as `-3` or `+10`
+//! is left alone. To review student output without that prefix, export `.xlsx`.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -167,7 +169,7 @@ impl Cell {
 		Cell::maybe(value.map(|v| word(&v)).filter(|w| !w.is_empty()))
 	}
 
-	/// What CSV writes. Text a spreadsheet would run as a formula is prefixed with `'`.
+	/// What CSV writes for a data cell. Formula-like text is prefixed with `'`.
 	/// A number is [`number`], with no prefix.
 	pub fn csv(&self) -> String {
 		match self {
@@ -178,14 +180,15 @@ impl Cell {
 	}
 }
 
-/// Prefix text a spreadsheet would execute, so the written cell is read as text.
+/// Conservatively mark a text data cell containing formula-like text.
 ///
 /// A leading `=`, `@`, tab or carriage return is enough: some spreadsheets skip the tab
 /// or carriage return and then run the rest. The same applies after leading whitespace or
 /// control characters, and to `+` or `-` when the remainder is not a finite number
-/// (`-3`, `+10`). A formula on a later line is included, because a reader that splits on
-/// a newline would give that line a row of its own. One `'` is written at the start of
-/// the cell; the characters after it are unchanged.
+/// (`-3`, `+10`). A suspicious later line marks the entire cell conservatively: one `'`
+/// is written at the start of the cell; the characters after it are unchanged. This
+/// relies on correct CSV quoting/parsing and does not protect a later line incorrectly
+/// split into its own row by a consumer.
 fn guard_csv_text(text: &str) -> String {
 	if needs_formula_guard(text) {
 		format!("'{text}")
