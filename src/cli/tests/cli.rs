@@ -365,9 +365,8 @@ fn setup_bench() -> tempfile::TempDir {
 	dir
 }
 
-/// A generated setup value behaves like a template's inputs: the drawn seed is noted, the
-/// value is frozen beside the results, a plain regrade that would draw another is refused,
-/// `--replay` reuses it, and pasting the seed back keeps it.
+/// A generated setup's random seed is recorded and replayed. A later draw may legally
+/// produce the same value; changed-input refusal is tested with fixed seeds below.
 #[test]
 fn test_a_generated_setup_value_is_frozen_and_replayed() {
 	let dir = setup_bench();
@@ -390,14 +389,6 @@ fn test_a_generated_setup_value_is_frozen_and_replayed() {
 	let made = &inputs.setup["echo"]["data"];
 	assert_eq!(made.seed_source, SeedSource::Drawn);
 
-	let again = grade(&[]);
-	assert!(!again.status.success());
-	assert!(
-		stderr(&again).contains("holds other inputs (setup 'data' in 'echo' differs)"),
-		"{}",
-		stderr(&again)
-	);
-
 	let replayed = grade(&["--replay", "out/results.cases.json"]);
 	assert!(replayed.status.success(), "{}", stderr(&replayed));
 	assert!(!stderr(&replayed).contains("drew seed"));
@@ -414,6 +405,131 @@ fn test_a_generated_setup_value_is_frozen_and_replayed() {
 	let pasted = grade(&[]);
 	assert!(pasted.status.success(), "{}", stderr(&pasted));
 	assert_eq!(frozen(dir).setup["echo"]["data"].value, made.value);
+}
+
+#[test]
+fn test_changed_generated_setup_inputs_require_fresh() {
+	let temp = setup_bench();
+	let dir = temp.path();
+	let spec = dir.join("tests/test_echo.toml");
+	let fixed = SETUP_SPEC
+		.replace("4, 4", "3, 3")
+		.replace("seed = \"random\"", "seed = 42");
+	std::fs::write(&spec, &fixed).unwrap();
+	let args = [
+		"grade",
+		"submissions",
+		"-t",
+		"tests",
+		"-o",
+		"out/results.json",
+	];
+	let first = scriptmark(dir, &args);
+	assert!(first.status.success(), "{}", stderr(&first));
+	assert_eq!(
+		frozen(dir).setup["echo"]["data"].value,
+		serde_json::json!([2, 0, 6])
+	);
+	let results = std::fs::read(dir.join("out/results.json")).unwrap();
+	let inputs = std::fs::read(dir.join("out/results.cases.json")).unwrap();
+	std::fs::write(&spec, fixed.replace("seed = 42", "seed = 43")).unwrap();
+	let refused = scriptmark(dir, &args);
+	assert!(!refused.status.success());
+	assert!(stderr(&refused).contains("holds other inputs (setup 'data' in 'echo' differs)"));
+	assert_eq!(
+		std::fs::read(dir.join("out/results.json")).unwrap(),
+		results
+	);
+	assert_eq!(
+		std::fs::read(dir.join("out/results.cases.json")).unwrap(),
+		inputs
+	);
+	let fresh = scriptmark(dir, &[args.as_slice(), &["--fresh"]].concat());
+	assert!(fresh.status.success(), "{}", stderr(&fresh));
+	assert_eq!(
+		frozen(dir).setup["echo"]["data"].value,
+		serde_json::json!([3, 7, 8])
+	);
+}
+
+#[test]
+fn test_generated_setup_literals_match_arguments_fresh_and_replayed() {
+	use scriptmark_core::models::TestStatus;
+	use scriptmark_core::record::Record;
+	use scriptmark_core::runner::sandbox::Isolation;
+	let temp = setup_bench();
+	let dir = temp.path();
+	for (name, contents) in [
+		(
+			"tests/test_echo.toml",
+			include_str!("fixtures/setup-literals.toml"),
+		),
+		(
+			"tests/checks.py",
+			include_str!("fixtures/setup-literals-checks.py"),
+		),
+		(
+			"submissions/alice_echo.py",
+			include_str!("fixtures/setup-literals-student.py"),
+		),
+		(
+			"submissions/bob_echo.py",
+			include_str!("fixtures/setup-literals-student.py"),
+		),
+	] {
+		std::fs::write(dir.join(name), contents).unwrap();
+	}
+	let args = [
+		"grade",
+		"submissions",
+		"-t",
+		"tests",
+		"-o",
+		"out/results.json",
+	];
+	let mut original = None;
+	for replay in [false, true] {
+		let mut command = args.to_vec();
+		if replay {
+			command.extend(["--replay", "out/results.cases.json"]);
+		}
+		let output = scriptmark(dir, &command);
+		assert!(output.status.success(), "{}", stderr(&output));
+		let record = Record::load(&dir.join("out/results.json")).unwrap();
+		assert_eq!(record.evidence.bundle.isolation, Some(Isolation::Sandboxed));
+		assert_eq!(record.evidence.students.len(), 2);
+		for student in &record.evidence.students {
+			let cases = &student.test_results[0].cases;
+			assert_eq!(cases.len(), 8);
+			for case in cases {
+				let actual: serde_json::Value =
+					serde_json::from_str(case.actual.as_deref().unwrap()).unwrap();
+				let expected: serde_json::Value =
+					serde_json::from_str(case.expected.as_deref().unwrap()).unwrap();
+				assert_eq!(actual, expected, "replay={replay}, {case:?}");
+				assert_eq!(case.status, TestStatus::Passed, "replay={replay}, {case:?}");
+			}
+		}
+		let saved = frozen(dir);
+		assert_eq!(saved.format, 3);
+		assert_eq!(
+			saved.setup["echo"]["data"].value,
+			serde_json::json!("$$literal")
+		);
+		assert_eq!(
+			saved.setup["echo"]["nested"].value,
+			serde_json::json!(["$$", "$$$", "ordinary", {"$key": "$$value", "$$key": ["$$nested", 42]}])
+		);
+		let bytes = std::fs::read(dir.join("out/results.cases.json")).unwrap();
+		if let Some(first) = &original {
+			assert_eq!(
+				&bytes, first,
+				"replay keeps the escaped frozen representation"
+			);
+		} else {
+			original = Some(bytes);
+		}
+	}
 }
 
 /// A failing generated case's drawn arguments are in the terminal failure details, as the

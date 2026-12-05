@@ -28,7 +28,7 @@ use crate::runner::generation::{
 };
 use crate::runner::judge::Scored;
 use crate::runner::memory;
-use crate::runner::oracle::{resolve_oracle, validate_references};
+use crate::runner::oracle::{literal, resolve_oracle, validate_references};
 use crate::spec_loader::{MAX_TIMEOUT_SECS, refs, reserved, validate, validate_expanded};
 
 /// A prepared test bundle: one spec, ready to run against any student.
@@ -731,11 +731,13 @@ fn plan_units(
 		memory_mb: 0,
 		memory_basis: None,
 		load_timeout: timeout_secs,
+		// Frozen setup keeps the raw draw; decode literal escapes once, at binding,
+		// for both fresh and replayed inputs, before teacher/student references use it.
 		bound: spec
 			.setup
 			.iter()
 			.filter(|s| s.generate.is_some())
-			.filter_map(|s| setup.get(&s.id).map(|g| (s.id.clone(), g.value.clone())))
+			.filter_map(|s| setup.get(&s.id).map(|g| (s.id.clone(), literal(&g.value))))
 			.collect(),
 		setup: Vec::new(),
 		steps: Vec::new(),

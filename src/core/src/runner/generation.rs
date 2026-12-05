@@ -76,7 +76,8 @@ pub struct GeneratedSetup {
 	/// The seed the draw used: a rule is a distribution, so there always is one.
 	pub seed: u64,
 	pub seed_source: SeedSource,
-	/// The value every student is given.
+	/// The raw draw, also stored in Frozen, retaining `$$` literal escapes.
+	/// Binding it for a run decodes those escapes once, including on replay.
 	pub value: Value,
 }
 
