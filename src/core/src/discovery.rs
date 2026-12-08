@@ -200,7 +200,8 @@ pub fn load_local_input(
 			if entry
 				.file_type()
 				.map_err(|e| DiscoveryError::IoError(dir.clone(), e))?
-				.is_dir() && !crate::archive::is_noise(&entry.file_name().to_string_lossy())
+				.is_dir()
+				&& !crate::archive::is_noise(&entry.file_name().to_string_lossy())
 				&& entry.file_name() != EXTRACT_DIR
 			{
 				children.push(entry.path());
