@@ -1,0 +1,74 @@
+[meta]
+name = "echo"
+file = "echo.py"
+function = "echo"
+language = "python"
+imports = ["checks.py"]
+
+[vars]
+untouched = "$$vars"
+
+[[setup]]
+id = "data"
+generate = 'choice(["$$literal"])'
+seed = 7
+
+[[setup]]
+id = "nested"
+generate = 'choice([["$$", "$$$", "ordinary", {"$key": "$$value", "$$key": ["$$nested", 42]}]])'
+seed = 7
+
+[[cases]]
+name = "plain scalar"
+args = ["$$literal"]
+expect = "$literal"
+
+[[cases]]
+name = "template scalar"
+expect = "$literal"
+[cases.parametrize.args]
+value = 'choice(["$$literal"])'
+[cases.parametrize.random]
+count = 1
+seed = 7
+
+[[cases]]
+name = "setup scalar"
+args = ["$data"]
+expect = "$literal"
+check = { function = "same_scalar" }
+
+[[cases]]
+name = "plain nested"
+args = [["$$", "$$$", "ordinary", {"$key" = "$$value", "$$key" = ["$$nested", 42]}]]
+expect = ["$", "$$", "ordinary", {"$key" = "$value", "$$key" = ["$nested", 42]}]
+
+[[cases]]
+name = "template nested"
+expect = ["$", "$$", "ordinary", {"$key" = "$value", "$$key" = ["$nested", 42]}]
+[cases.parametrize.args]
+value = 'choice([["$$", "$$$", "ordinary", {"$key": "$$value", "$$key": ["$$nested", 42]}]])'
+[cases.parametrize.random]
+count = 1
+seed = 7
+
+[[cases]]
+name = "setup nested"
+args = ["$nested"]
+expect = ["$", "$$", "ordinary", {"$key" = "$value", "$$key" = ["$nested", 42]}]
+check = { function = "same_nested" }
+
+[[scenarios]]
+name = "fresh copies"
+
+[[scenarios.steps]]
+name = "first"
+args = ["$nested"]
+expect = ["$", "$$", "ordinary", {"$key" = "$value", "$$key" = ["$nested", 42]}]
+check = { function = "same_nested" }
+
+[[scenarios.steps]]
+name = "second"
+args = ["$nested"]
+expect = ["$", "$$", "ordinary", {"$key" = "$value", "$$key" = ["$nested", 42]}]
+check = { function = "same_nested" }
