@@ -309,3 +309,34 @@ fn preview_never_overwrites_the_bundle_even_with_force() {
 		"{\"receipt\":\"keep\"}\n"
 	);
 }
+
+#[test]
+fn grade_refuses_an_outside_attachment_before_writing_a_record_or_receipt() {
+	let dir = fixture();
+	let root = dir.path();
+	write(root, "outside.py", "def echo(x): return x\n");
+	write(
+		root,
+		"bundle/attachments.json",
+		&json!({"7":{"stored":{
+			"path": root.join("outside.py"), "size":0
+		}}})
+		.to_string(),
+	);
+	let result = cli(
+		root,
+		&[
+			"grade",
+			"--canvas",
+			"bundle",
+			"-t",
+			"tests",
+			"-o",
+			"record.json",
+		],
+	);
+	assert!(!result.status.success());
+	assert!(String::from_utf8_lossy(&result.stderr).contains("outside the Canvas bundle"));
+	assert!(!root.join("record.json").exists());
+	assert!(!root.join("bundle/input.json").exists());
+}

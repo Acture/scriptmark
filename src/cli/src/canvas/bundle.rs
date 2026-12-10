@@ -70,6 +70,8 @@ pub enum BundleError {
 	},
 	#[error("{0} does not look like a Canvas bundle: no {PAYLOAD_FILE}")]
 	NotABundle(PathBuf),
+	#[error("attachment {path} resolves outside the Canvas bundle {root}")]
+	OutsideBundle { path: PathBuf, root: PathBuf },
 }
 
 fn io(path: &Path) -> impl Fn(std::io::Error) -> BundleError + '_ {
@@ -296,7 +298,7 @@ pub fn load(
 		let value = match record {
 			AttachmentRecord::Failed { error } => Err(error.clone()),
 			AttachmentRecord::Stored { path, .. } => {
-				checked_attachment(&allowed, path).map(|()| DownloadedAttachment {
+				checked_attachment(&allowed, path)?.map(|()| DownloadedAttachment {
 					expanded: expand_attachment(path, &mut diagnostics),
 					path: path.clone(),
 				})
@@ -312,29 +314,33 @@ pub fn load(
 
 /// Check the stored path before opening or expanding it. Manifest paths retain the
 /// writer's absolute/working-directory-relative meaning; they are not reinterpreted.
-fn checked_attachment(root: &Path, path: &Path) -> Result<(), String> {
-	let resolved = path.canonicalize().map_err(|error| {
-		format!(
-			"recorded in {MANIFEST_FILE} but missing from the bundle: {}: {error}",
-			path.display()
-		)
-	})?;
+// Missing files remain per-attachment delivery failures. A path outside the declared
+// input is an invalid bundle, not a student's failed download or submitted-empty grade.
+fn checked_attachment(root: &Path, path: &Path) -> Result<Result<(), String>, BundleError> {
+	let resolved = match path.canonicalize() {
+		Ok(resolved) => resolved,
+		Err(error) => {
+			return Ok(Err(format!(
+				"recorded in {MANIFEST_FILE} but missing from the bundle: {}: {error}",
+				path.display()
+			)));
+		}
+	};
 	let parent = path
 		.parent()
 		.unwrap_or(Path::new("."))
 		.canonicalize()
-		.map_err(|error| error.to_string())?;
+		.map_err(io(path))?;
 	if !resolved.starts_with(root) || !parent.starts_with(root) {
-		return Err(format!(
-			"attachment {} resolves outside the Canvas bundle {}",
-			path.display(),
-			root.display()
-		));
+		return Err(BundleError::OutsideBundle {
+			path: path.to_path_buf(),
+			root: root.to_path_buf(),
+		});
 	}
 	if !resolved.is_file() {
-		return Err(format!("attachment {} is not a file", path.display()));
+		return Ok(Err(format!("attachment {} is not a file", path.display())));
 	}
-	Ok(())
+	Ok(Ok(()))
 }
 
 /// A preview is separate from its input bundle, even with --force. Check the resolved
@@ -470,32 +476,26 @@ mod tests {
 			]);
 			paths
 		};
-		let manifest: Manifest = paths
-			.iter()
-			.enumerate()
-			.map(|(i, (path, _))| {
-				(
-					i.to_string(),
-					AttachmentRecord::Stored {
-						path: path.clone(),
-						size: 0,
-					},
-				)
-			})
-			.collect();
-		std::fs::write(
-			root.join(MANIFEST_FILE),
-			serde_json::to_vec(&manifest).unwrap(),
-		)
-		.unwrap();
-		let (_, downloads, _) = load(&root).unwrap();
-		for (i, (path, accepted)) in paths.iter().enumerate() {
-			assert_eq!(
-				downloads[&(i as u64)].is_ok(),
-				*accepted,
-				"{}",
-				path.display()
-			);
+		for (path, accepted) in paths {
+			let manifest = Manifest::from([(
+				"1".into(),
+				AttachmentRecord::Stored {
+					path: path.clone(),
+					size: 0,
+				},
+			)]);
+			std::fs::write(
+				root.join(MANIFEST_FILE),
+				serde_json::to_vec(&manifest).unwrap(),
+			)
+			.unwrap();
+			match load(&root) {
+				Ok((_, downloads, _)) => {
+					assert_eq!(downloads[&1].is_ok(), accepted, "{}", path.display())
+				}
+				Err(BundleError::OutsideBundle { .. }) => assert!(!accepted, "{}", path.display()),
+				Err(other) => panic!("unexpected bundle error: {other}"),
+			}
 		}
 	}
 
