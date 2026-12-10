@@ -584,7 +584,10 @@ pub fn about(record: &Record, n: u32) -> Result<Table> {
 			};
 			rows.push(("roster".into(), roster));
 		}
-		Source::Canvas { bundle } => rows.push(("canvas_bundle".into(), path(bundle))),
+		Source::Canvas { bundle, roster } => {
+			rows.push(("canvas_bundle".into(), path(bundle)));
+			rows.push(("roster".into(), roster.as_deref().map_or(Cell::Empty, path)));
+		}
 	}
 	rows.extend([
 		("run_by".into(), Cell::text(&evidence.scriptmark)),

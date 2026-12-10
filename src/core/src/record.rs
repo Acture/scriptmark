@@ -110,6 +110,9 @@ pub enum Source {
 	},
 	Canvas {
 		bundle: PathBuf,
+		/// Optional supplementary table passed to Canvas normalization and reused by rescore.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		roster: Option<PathBuf>,
 	},
 }
 
@@ -1043,6 +1046,26 @@ mod tests {
 		assert_eq!(read.digest, record.digest);
 		assert_eq!(read.revisions, record.revisions);
 		assert_eq!(read.to_json(), record.to_json());
+	}
+
+	#[test]
+	fn canvas_records_without_a_supplementary_roster_keep_their_bytes_and_digest() {
+		let mut evidence = evidence(vec![report("alice", 1, 0)]);
+		evidence.inputs.source = Source::Canvas {
+			bundle: "/canvas".into(),
+			roster: None,
+		};
+		let record = Record::new(evidence).unwrap();
+		let json = record.to_json();
+		let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+		assert_eq!(
+			value["evidence"]["inputs"]["source"],
+			serde_json::json!({"kind":"canvas", "bundle":"/canvas"})
+		);
+		let read = Record::from_json(&json).unwrap();
+		assert_eq!(read.to_json(), json);
+		assert_eq!(read.digest, record.digest);
+		assert_eq!(read.format, 1);
 	}
 
 	#[test]

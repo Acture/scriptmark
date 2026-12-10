@@ -275,6 +275,7 @@ pub fn load(
 		return Err(BundleError::NotABundle(root.to_path_buf()));
 	}
 	let payload: CanvasPayload = read_json(&payload_path)?;
+	let allowed = root.canonicalize().map_err(io(root))?;
 
 	let manifest_path = root.join(MANIFEST_FILE);
 	let manifest: Manifest = if manifest_path.is_file() {
@@ -294,14 +295,12 @@ pub fn load(
 		recorded.insert(id);
 		let value = match record {
 			AttachmentRecord::Failed { error } => Err(error.clone()),
-			AttachmentRecord::Stored { path, .. } if !path.is_file() => Err(format!(
-				"recorded in {MANIFEST_FILE} but missing from the bundle: {}",
-				path.display()
-			)),
-			AttachmentRecord::Stored { path, .. } => Ok(DownloadedAttachment {
-				expanded: expand_attachment(path, &mut diagnostics),
-				path: path.clone(),
-			}),
+			AttachmentRecord::Stored { path, .. } => {
+				checked_attachment(&allowed, path).map(|()| DownloadedAttachment {
+					expanded: expand_attachment(path, &mut diagnostics),
+					path: path.clone(),
+				})
+			}
 		};
 		downloads.insert(id, value);
 	}
@@ -309,6 +308,106 @@ pub fn load(
 	// An attachment the payload mentions but the manifest never recorded was never
 	// attempted — an interrupted fetch. Left absent, which is what `PendingDownload` means.
 	Ok((payload, downloads, diagnostics))
+}
+
+/// Check the stored path before opening or expanding it. Manifest paths retain the
+/// writer's absolute/working-directory-relative meaning; they are not reinterpreted.
+fn checked_attachment(root: &Path, path: &Path) -> Result<(), String> {
+	let resolved = path.canonicalize().map_err(|error| {
+		format!(
+			"recorded in {MANIFEST_FILE} but missing from the bundle: {}: {error}",
+			path.display()
+		)
+	})?;
+	let parent = path
+		.parent()
+		.unwrap_or(Path::new("."))
+		.canonicalize()
+		.map_err(|error| error.to_string())?;
+	if !resolved.starts_with(root) || !parent.starts_with(root) {
+		return Err(format!(
+			"attachment {} resolves outside the Canvas bundle {}",
+			path.display(),
+			root.display()
+		));
+	}
+	if !resolved.is_file() {
+		return Err(format!("attachment {} is not a file", path.display()));
+	}
+	Ok(())
+}
+
+/// A preview is separate from its input bundle, even with --force. Check the resolved
+/// destination (including an existing parent of a new path), and existing file identity
+/// so a hardlink outside the directory cannot overwrite a receipt or attachment.
+pub fn check_preview_output(root: &Path, output: &Path) -> anyhow::Result<()> {
+	use anyhow::{Context, bail};
+	let declared_root = std::path::absolute(root)?;
+	let root = root
+		.canonicalize()
+		.context("cannot resolve the Canvas bundle")?;
+	let output = std::path::absolute(output)?;
+	if output.starts_with(&declared_root) || output.starts_with(&root) {
+		bail!(
+			"preview output must be outside the Canvas bundle: {}",
+			output.display()
+		);
+	}
+	let mut ancestor = output.as_path();
+	let mut tail = Vec::new();
+	let resolved = loop {
+		match ancestor.canonicalize() {
+			Ok(path) => break path,
+			Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+				if std::fs::symlink_metadata(ancestor).is_ok_and(|m| m.file_type().is_symlink()) {
+					bail!(
+						"cannot resolve preview output symlink: {}",
+						ancestor.display()
+					);
+				}
+				tail.push(
+					ancestor
+						.file_name()
+						.context("cannot resolve preview output")?,
+				);
+				ancestor = ancestor
+					.parent()
+					.context("cannot resolve preview output parent")?;
+			}
+			Err(error) => return Err(error).context("cannot resolve preview output"),
+		}
+	};
+	let resolved = tail
+		.iter()
+		.rev()
+		.fold(resolved, |path, part| path.join(part));
+	if resolved.starts_with(&root) {
+		bail!(
+			"preview output must be outside the Canvas bundle: {}",
+			output.display()
+		);
+	}
+	if output.try_exists()? {
+		let output_file = same_file::Handle::from_path(&output)?;
+		let mut pending = vec![root];
+		while let Some(dir) = pending.pop() {
+			for entry in std::fs::read_dir(dir)? {
+				let entry = entry?;
+				let kind = entry.file_type()?;
+				if kind.is_dir() {
+					pending.push(entry.path());
+				} else if kind.is_file()
+					&& same_file::Handle::from_path(entry.path())? == output_file
+				{
+					bail!(
+						"preview output aliases a Canvas bundle file: {}",
+						entry.path().display()
+					);
+				}
+			}
+		}
+	}
+	Ok(())
 }
 
 /// Where the normalised input is written, so the record of which attempt was graded, and
@@ -339,6 +438,100 @@ pub fn merge_diagnostics(
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn stored_attachments_stay_inside_the_declared_bundle() {
+		let dir = tempfile::tempdir().unwrap();
+		let root = dir.path().join("bundle");
+		std::fs::create_dir(&root).unwrap();
+		std::fs::write(root.join(PAYLOAD_FILE), "{}").unwrap();
+		let inside = root.join("valid.py");
+		let outside = dir.path().join("outside.py");
+		std::fs::write(&inside, "def answer(): return 1").unwrap();
+		std::fs::write(&outside, "def answer(): return 2").unwrap();
+		let paths = vec![
+			(inside.clone(), true),
+			(outside, false),
+			(root.join("../outside.py"), false),
+			(root.join("missing.py"), false),
+			(root.clone(), false),
+		];
+		#[cfg(unix)]
+		let paths = {
+			let mut paths = paths;
+			use std::os::unix::fs::symlink;
+			symlink(&inside, root.join("inside-link.py")).unwrap();
+			symlink(dir.path().join("outside.py"), root.join("outside-link.py")).unwrap();
+			symlink(dir.path(), root.join("outside-dir")).unwrap();
+			paths.extend([
+				(root.join("inside-link.py"), true),
+				(root.join("outside-link.py"), false),
+				(root.join("outside-dir/outside.py"), false),
+			]);
+			paths
+		};
+		let manifest: Manifest = paths
+			.iter()
+			.enumerate()
+			.map(|(i, (path, _))| {
+				(
+					i.to_string(),
+					AttachmentRecord::Stored {
+						path: path.clone(),
+						size: 0,
+					},
+				)
+			})
+			.collect();
+		std::fs::write(
+			root.join(MANIFEST_FILE),
+			serde_json::to_vec(&manifest).unwrap(),
+		)
+		.unwrap();
+		let (_, downloads, _) = load(&root).unwrap();
+		for (i, (path, accepted)) in paths.iter().enumerate() {
+			assert_eq!(
+				downloads[&(i as u64)].is_ok(),
+				*accepted,
+				"{}",
+				path.display()
+			);
+		}
+	}
+
+	#[test]
+	fn preview_output_protects_bundle_files_and_hardlink_aliases() {
+		let dir = tempfile::tempdir().unwrap();
+		let root = dir.path().join("bundle");
+		std::fs::create_dir_all(root.join("attachments")).unwrap();
+		for name in [
+			PAYLOAD_FILE,
+			MANIFEST_FILE,
+			"input.json",
+			"attachments/lab.py",
+		] {
+			let input = root.join(name);
+			std::fs::write(&input, "original").unwrap();
+			assert!(check_preview_output(&root, &input).is_err());
+			let alias = dir.path().join("hardlink");
+			std::fs::hard_link(&input, &alias).unwrap();
+			assert!(check_preview_output(&root, &alias).is_err());
+			std::fs::remove_file(alias).unwrap();
+			assert_eq!(std::fs::read_to_string(input).unwrap(), "original");
+		}
+		assert!(check_preview_output(&root, &root.join("new/deep/preview.json")).is_err());
+		assert!(check_preview_output(&root, &dir.path().join("new/deep/preview.json")).is_ok());
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::symlink;
+			symlink(root.join("input.json"), dir.path().join("file-alias")).unwrap();
+			symlink(&root, dir.path().join("dir-alias")).unwrap();
+			symlink(root.join("new.json"), dir.path().join("dangling-alias")).unwrap();
+			assert!(check_preview_output(&root, &dir.path().join("file-alias")).is_err());
+			assert!(check_preview_output(&root, &dir.path().join("dir-alias/new.json")).is_err());
+			assert!(check_preview_output(&root, &dir.path().join("dangling-alias")).is_err());
+		}
+	}
 
 	fn attachment(id: u64, name: &str) -> CanvasAttachmentPayload {
 		CanvasAttachmentPayload {

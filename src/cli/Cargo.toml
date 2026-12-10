@@ -26,6 +26,7 @@ comfy-table = { workspace = true }
 owo-colors = { workspace = true }
 thiserror = { workspace = true }
 anyhow = { workspace = true }
+same-file = { workspace = true }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rusqlite = { workspace = true }
 ratatui = { workspace = true }

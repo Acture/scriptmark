@@ -879,9 +879,10 @@ fn prepare_batch(
 	}
 	let (input, source, resolved) = match &canvas {
 		Some(bundle) => (
-			build_canvas_input(bundle, &declared, purpose)?,
+			build_canvas_input(bundle, &declared, roster.as_deref(), purpose)?,
 			record::Source::Canvas {
 				bundle: bundle.clone(),
+				roster,
 			},
 			None,
 		),
@@ -1177,6 +1178,9 @@ async fn cmd_run(args: RunArgs) -> Result<()> {
 }
 
 fn cmd_match(args: MatchArgs) -> Result<()> {
+	if let Some(bundle) = &args.canvas {
+		scriptmark::canvas::bundle::check_preview_output(bundle, &args.output)?;
+	}
 	check_output(&args.output, args.force)?;
 	let Batch {
 		input,
@@ -1192,6 +1196,9 @@ fn cmd_match(args: MatchArgs) -> Result<()> {
 		Purpose::Preview,
 	)?;
 	let preview = scriptmark_core::matching::preview(input, &specs, &matching, &args.python)?;
+	if let Some(bundle) = &args.canvas {
+		scriptmark::canvas::bundle::check_preview_output(bundle, &args.output)?;
+	}
 	if let Some(parent) = args.output.parent() {
 		std::fs::create_dir_all(parent)?;
 	}
@@ -1214,7 +1221,9 @@ fn cmd_rescore(args: RescoreArgs) -> Result<()> {
 	let inputs = record.evidence.inputs.clone();
 	let (submissions, canvas, roster) = match &inputs.source {
 		record::Source::Local { dirs, roster } => (dirs.clone(), None, roster.clone()),
-		record::Source::Canvas { bundle } => (Vec::new(), Some(bundle.clone()), None),
+		record::Source::Canvas { bundle, roster } => {
+			(Vec::new(), Some(bundle.clone()), roster.clone())
+		}
 	};
 	let assignment = args.assignment.clone().or(inputs.assignment.clone());
 	let Batch {
@@ -1322,11 +1331,17 @@ fn cmd_export(args: ExportArgs) -> Result<()> {
 fn build_canvas_input(
 	bundle: &std::path::Path,
 	declared: &Declared,
+	roster: Option<&Path>,
 	purpose: Purpose,
 ) -> Result<AssignmentInput> {
 	use scriptmark::canvas::bundle;
 
 	let (assignment, attempt_policy) = (declared.assignment.clone(), declared.attempt_policy);
+	// Canvas enrollment remains authoritative; this table supplements it through the
+	// existing normalizer, including its row diagnostics. Canvas rejects local [input].
+	let roster = roster
+		.map(|path| roster_table(Some(path), None))
+		.transpose()?;
 	let (payload, downloads, diagnostics) = bundle::load(bundle)
 		.with_context(|| format!("failed to read the Canvas bundle at {}", bundle.display()))?;
 
@@ -1350,7 +1365,7 @@ fn build_canvas_input(
 
 	let input = scriptmark_core::input::canvas::normalize(
 		&payload,
-		None,
+		roster.as_ref(),
 		&downloads,
 		attempt_policy,
 		assignment,

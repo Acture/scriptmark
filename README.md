@@ -206,6 +206,21 @@ scriptmark roster-pull --course-id 12345
 scriptmark tui grades.db
 ```
 
+For an offline Canvas bundle, `grade`, `run` and `match` accept an optional
+`--roster` CSV/XLSX with the default table layout. This supplements Canvas enrollment:
+Canvas identities and membership take priority over matching spreadsheet rows;
+supplied-only rows remain visible with `NotEnrolled` diagnostics. Local assignment
+`[input]` settings cannot be mixed with Canvas. The record saves the explicit roster
+path for `rescore`, and export Info shows it; old records without that path still read
+unchanged. This does not change the local-source `evidence.inputs.resolved` contract.
+
+Stored attachment paths must resolve to files inside the declared Canvas bundle,
+including through directory or file symlinks, before loading or archive expansion.
+Manifest paths retain the fetch writer's absolute/working-directory-relative meaning.
+Keep the bundle stable while a command runs; these checks do not lock it against
+concurrent filesystem changes. Write matching previews outside the input bundle:
+`--force` never permits overwriting its files or their symlink/hardlink aliases.
+
 ## TOML Test Specs
 
 ### Local input configuration
