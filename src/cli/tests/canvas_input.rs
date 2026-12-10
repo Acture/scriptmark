@@ -85,7 +85,10 @@ fn success(root: &Path, args: &[&str]) {
 #[test]
 fn canvas_roster_survives_grade_replay_rescore_and_export() {
 	let dir = fixture();
-	let root = dir.path();
+	// Relative CLI inputs use the child's working directory, which may resolve a
+	// temporary-directory alias such as macOS /var to /private/var.
+	let root = dir.path().canonicalize().unwrap();
+	let root = root.as_path();
 	success(
 		root,
 		&[
