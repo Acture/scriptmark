@@ -877,12 +877,14 @@ fn prepare_batch(
 				.display()
 		);
 	}
-	let (input, source) = match &canvas {
+	let (input, source, resolved) = match &canvas {
 		Some(bundle) => (
-			build_canvas_input(bundle, &declared, purpose)?,
+			build_canvas_input(bundle, &declared, roster.as_deref(), purpose)?,
 			record::Source::Canvas {
 				bundle: bundle.clone(),
+				roster,
 			},
+			None,
 		),
 		None => {
 			let resolved = declared.input.resolve(
@@ -892,6 +894,34 @@ fn prepare_batch(
 				&declared.matching,
 			)?;
 			let input = build_local_input(&resolved.paths, &declared, &resolved, purpose)?;
+			// Provenance: what the input resolved to, kept apart from the command-line
+			// overrides in `source` that a rescore rebuilds the input from.
+			let roster_source = if !declared.input.students.is_empty() {
+				Some(record::RosterSource::Inline)
+			} else {
+				declared
+					.input
+					.roster_table_path(declared.path.as_deref(), roster.as_deref())?
+					.map(|path| {
+						let layout = declared.input.roster.clone().unwrap_or_default();
+						// A workbook with one sheet selects it without a configured name.
+						// Keep the reader's actual selection, not just the optional override.
+						let sheet = resolved.roster.as_ref().and_then(|roster| {
+							roster.entries.iter().find_map(|entry| {
+								entry.location.as_ref().and_then(|at| at.sheet.clone())
+							})
+						});
+						record::RosterSource::Table {
+							path,
+							sheet,
+							header_row: Some(layout.header_row.unwrap_or(1)),
+						}
+					})
+			};
+			let provenance = record::ResolvedSource {
+				submissions: resolved.paths.clone(),
+				roster: roster_source,
+			};
 			declared.matching = resolved.matching;
 			(
 				input,
@@ -899,6 +929,7 @@ fn prepare_batch(
 					dirs: submissions,
 					roster,
 				},
+				Some(provenance),
 			)
 		}
 	};
@@ -911,6 +942,7 @@ fn prepare_batch(
 			tests: tests_dir,
 			assignment: declared.path.map(|p| absolute(&p)).transpose()?,
 			source,
+			resolved,
 		},
 	})
 }
@@ -1146,6 +1178,9 @@ async fn cmd_run(args: RunArgs) -> Result<()> {
 }
 
 fn cmd_match(args: MatchArgs) -> Result<()> {
+	if let Some(bundle) = &args.canvas {
+		scriptmark::canvas::bundle::check_preview_output(bundle, &args.output)?;
+	}
 	check_output(&args.output, args.force)?;
 	let Batch {
 		input,
@@ -1161,6 +1196,9 @@ fn cmd_match(args: MatchArgs) -> Result<()> {
 		Purpose::Preview,
 	)?;
 	let preview = scriptmark_core::matching::preview(input, &specs, &matching, &args.python)?;
+	if let Some(bundle) = &args.canvas {
+		scriptmark::canvas::bundle::check_preview_output(bundle, &args.output)?;
+	}
 	if let Some(parent) = args.output.parent() {
 		std::fs::create_dir_all(parent)?;
 	}
@@ -1183,7 +1221,9 @@ fn cmd_rescore(args: RescoreArgs) -> Result<()> {
 	let inputs = record.evidence.inputs.clone();
 	let (submissions, canvas, roster) = match &inputs.source {
 		record::Source::Local { dirs, roster } => (dirs.clone(), None, roster.clone()),
-		record::Source::Canvas { bundle } => (Vec::new(), Some(bundle.clone()), None),
+		record::Source::Canvas { bundle, roster } => {
+			(Vec::new(), Some(bundle.clone()), roster.clone())
+		}
 	};
 	let assignment = args.assignment.clone().or(inputs.assignment.clone());
 	let Batch {
@@ -1291,11 +1331,17 @@ fn cmd_export(args: ExportArgs) -> Result<()> {
 fn build_canvas_input(
 	bundle: &std::path::Path,
 	declared: &Declared,
+	roster: Option<&Path>,
 	purpose: Purpose,
 ) -> Result<AssignmentInput> {
 	use scriptmark::canvas::bundle;
 
 	let (assignment, attempt_policy) = (declared.assignment.clone(), declared.attempt_policy);
+	// Canvas enrollment remains authoritative; this table supplements it through the
+	// existing normalizer, including its row diagnostics. Canvas rejects local [input].
+	let roster = roster
+		.map(|path| roster_table(Some(path), None))
+		.transpose()?;
 	let (payload, downloads, diagnostics) = bundle::load(bundle)
 		.with_context(|| format!("failed to read the Canvas bundle at {}", bundle.display()))?;
 
@@ -1319,7 +1365,7 @@ fn build_canvas_input(
 
 	let input = scriptmark_core::input::canvas::normalize(
 		&payload,
-		None,
+		roster.as_ref(),
 		&downloads,
 		attempt_policy,
 		assignment,

@@ -1,0 +1,139 @@
+{
+  "format": 1,
+  "evidence": {
+    "scriptmark": "0.3.0",
+    "assignment": {
+      "name": "legacy-format1"
+    },
+    "inputs": {
+      "tests": "/tmp/scriptmark-task_017eda9ce919/legacy-format1/tests",
+      "source": {
+        "kind": "local",
+        "dirs": [
+          "/tmp/scriptmark-task_017eda9ce919/legacy-format1/submissions"
+        ]
+      }
+    },
+    "attempt_policy": "latest",
+    "matching": {
+      "students": [],
+      "owners": [],
+      "items": [],
+      "overrides": []
+    },
+    "bundle": {
+      "digest": "7dab9de0ba1be320eab280c32545d5dcb64423b770c1fba18428ff5ef174170d",
+      "timeout": 10,
+      "python": "/usr/bin/python3",
+      "specs": [
+        {
+          "name": "double",
+          "digest": "d9001f6066e92e7924ad8e1079dd2d4e89f351d888274afd30cfe4859785af58",
+          "sources": {}
+        }
+      ],
+      "isolation": "sandboxed"
+    },
+    "students": [
+      {
+        "matches": [
+          {
+            "student": "local:001",
+            "item": "double",
+            "file": {
+              "state": "matched",
+              "selected": "/tmp/scriptmark-task_017eda9ce919/legacy-format1/submissions/001_work.py",
+              "candidates": [
+                {
+                  "value": "/tmp/scriptmark-task_017eda9ce919/legacy-format1/submissions/001_work.py",
+                  "rules": [
+                    "source.file_suffix"
+                  ]
+                }
+              ]
+            },
+            "origin": "direct",
+            "owner": {
+              "state": "matched",
+              "selected": "001",
+              "candidates": [
+                {
+                  "value": "001",
+                  "rules": [
+                    "source.filename_prefix"
+                  ]
+                }
+              ]
+            },
+            "functions": {
+              "double": {
+                "state": "matched",
+                "selected": "double",
+                "candidates": [
+                  {
+                    "value": "double",
+                    "rules": [
+                      "source.function_exact"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "student_id": "local:001",
+        "student_name": null,
+        "test_results": [
+          {
+            "item_id": "double",
+            "file": "/tmp/scriptmark-task_017eda9ce919/legacy-format1/submissions/001_work.py",
+            "cases": [
+              {
+                "case_name": "one",
+                "status": "passed",
+                "actual": "4",
+                "expected": "4",
+                "failure": null,
+                "elapsed_ms": 0,
+                "input": {
+                  "matching": {
+                    "state": "matched",
+                    "selected": "double",
+                    "candidates": [
+                      {
+                        "value": "double",
+                        "rules": [
+                          "source.function_exact"
+                        ]
+                      }
+                    ]
+                  },
+                  "target": "double",
+                  "args": [
+                    2
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "backend_name": "python",
+        "canvas_user_id": null,
+        "submission_state": "executable",
+        "excused": false,
+        "error": null,
+        "submission": {
+          "attempt": 1,
+          "files": [
+            {
+              "path": "/tmp/scriptmark-task_017eda9ce919/legacy-format1/submissions/001_work.py",
+              "sha256": "0adcb531f78a384cb8bbd8939cd48524aab0dcfd4aa17deca3d3eef5598e809e"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "digest": "7b094043a14e2f031080a0becac0e0bf7b0c6fa23e4bd2520956d6f88df2ee09",
+  "revisions": []
+}
