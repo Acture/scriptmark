@@ -402,7 +402,7 @@ pub fn check_preview_output(root: &Path, output: &Path) -> anyhow::Result<()> {
 				let kind = entry.file_type()?;
 				if kind.is_dir() {
 					pending.push(entry.path());
-				} else if kind.is_file()
+				} else if (kind.is_file() || (kind.is_symlink() && entry.path().is_file()))
 					&& same_file::Handle::from_path(entry.path())? == output_file
 				{
 					bail!(
@@ -527,6 +527,14 @@ mod tests {
 			symlink(root.join("input.json"), dir.path().join("file-alias")).unwrap();
 			symlink(&root, dir.path().join("dir-alias")).unwrap();
 			symlink(root.join("new.json"), dir.path().join("dangling-alias")).unwrap();
+			let receipt_target = dir.path().join("receipt-target.json");
+			std::fs::write(&receipt_target, "original receipt").unwrap();
+			symlink(&receipt_target, root.join("receipt-link.json")).unwrap();
+			assert!(check_preview_output(&root, &receipt_target).is_err());
+			assert_eq!(
+				std::fs::read_to_string(receipt_target).unwrap(),
+				"original receipt"
+			);
 			assert!(check_preview_output(&root, &dir.path().join("file-alias")).is_err());
 			assert!(check_preview_output(&root, &dir.path().join("dir-alias/new.json")).is_err());
 			assert!(check_preview_output(&root, &dir.path().join("dangling-alias")).is_err());
